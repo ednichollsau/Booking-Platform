@@ -81,7 +81,7 @@
     .btn-secondary:hover { border-color: var(--primary); }
     .card { background: var(--surface); border: 1px solid var(--border); transition: all 0.15s ease; }
     .card-hover:hover { border-color: var(--primary); transform: translateY(-2px); box-shadow: 0 8px 24px rgba(0,0,0,0.04); }
-    .date-pill { transition: all 0.15s ease; background: var(--surface); border: 1px solid var(--border); cursor: pointer; }
+    .date-pill { min-height: 104px; transition: all 0.15s ease; background: var(--surface); border: 1px solid var(--border); cursor: pointer; }
     .date-pill:hover:not(.disabled) { border-color: var(--primary); }
     .date-pill.disabled { opacity: 0.3; cursor: not-allowed; }
     .slot { transition: all 0.15s ease; background: var(--surface); border: 1px solid var(--border); cursor: pointer; }
@@ -814,7 +814,7 @@ By confirming below, I affirm my voluntary consent and understanding of the enti
             <button id="week-next" aria-label="Next week" class="btn-secondary px-3 py-2 rounded-lg shrink-0 cursor-pointer"><span class="hidden sm:inline mr-1">Next</span>→</button>
           </div>
 
-          <div class="grid grid-cols-7 gap-2 mb-8">
+          <div class="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-7 gap-3 sm:gap-2 mb-8">
             ${days.map((d, i) => {
               const disabled = !d.hasAvailability || d.isPast
               return `
