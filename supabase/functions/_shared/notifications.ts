@@ -10,6 +10,21 @@ async function message(job:any) {
  if(job.kind==='delivery_test') {
    heading='Booking system delivery test';subject=heading
    content='<p>This is the delivery test approved by Ed. It was sent through the booking system notification queue.</p><p>No appointment has been created and this email contains no patient information.</p>'
+ } else if(job.kind==='gift' || job.kind==='gift_receipt' || job.kind.startsWith('gift_resend_')) {
+   const gift=await first(`gift_orders?id=eq.${job.reference_id}`)
+   if(!gift || gift.status!=='paid') return null
+   const receipt=job.kind==='gift_receipt'
+   customer={email:receipt?gift.buyer_email:gift.recipient_email}
+   heading=receipt?'Your gift is arranged':'A little time for you';subject=receipt?heading:`A gift from ${gift.sender_name}`
+   content=`<p>For ${esc(gift.recipient_name)}, from ${esc(gift.sender_name)}.</p><p>${esc(gift.title)}</p>`
+   if(receipt) content+=`<p>Your gift will be emailed to ${esc(gift.recipient_email)} on ${date(gift.delivery_at)} at ${time(gift.delivery_at)} (UK time).</p>`
+   else {
+     const codes=await db(`gift_codes?order_id=eq.${gift.id}&select=code,service_id,state`)
+     const services=await db('services?select=id,name')
+     content+=`<p>${esc(gift.message).replace(/\n/g,'<br>')}</p>`
+     for(const c of codes) content+=`<p><strong>${esc(services.find((s:any)=>s.id===c.service_id)?.name || 'Treatment')}</strong><br><span style="font-family:monospace">${esc(c.code.match(/.{1,8}/g).join('-'))}</span>${c.state==='available'?'':`<br><em>${c.state==='redeemed'?'Already used':'Cancelled'}</em>`}</p>`
+     content+='<p>One code per treatment. No expiry. Keep them or share them with someone you love.</p><p>Choose your appointment, then select “Gift card?” at the payment step and enter one code.</p><p><a href="https://book.ednicholls.com/">Book a treatment</a></p>'
+   }
  } else if(job.kind==='package') {
    const cp=await first(`customer_packages?id=eq.${job.reference_id}`)
    if(!cp || cp.status!=='active') return null
@@ -28,10 +43,11 @@ async function message(job:any) {
    heading=job.kind==='cancellation'?'Booking cancelled':job.kind==='reminder'?'Appointment reminder':job.kind==='reschedule'?'Appointment time changed':'Booking confirmed'
    subject=`${heading} — ${date(b.starts_at)} at ${time(b.starts_at)}`
    const paid=(b.notes || '').startsWith('stripe:')
+   const gift=await first(`gift_redemptions?booking_id=eq.${b.id}&select=restored_at`)
    content=`<p>${esc(service.name)}</p><p><strong>${date(b.starts_at)} at ${time(b.starts_at)}</strong> (UK time)<br>${service.duration_minutes} minutes</p>`
    if(change) content=`<p>Your appointment has been moved from ${date(change.old_starts_at)} at ${time(change.old_starts_at)} to the time below.</p>`+content
-   if(job.kind==='cancellation') content+=`<p>${b.customer_package_id?'The session credit has been returned to your package.':paid?'For a card refund, please contact Ed.':''}</p>`
-   else content+=`<p>${b.customer_package_id?'Paid with a package credit.':paid?'Paid online.':`${money(service.price_pence)} payable at the clinic.`}</p>`
+   if(job.kind==='cancellation') content+=`<p>${gift?(gift.restored_at?'Your gift code is available to use again.':'Your gift code has not been restored under the cancellation policy.'):b.customer_package_id?'The session credit has been returned to your package.':paid?'For a card refund, please contact Ed.':''}</p>`
+   else content+=`<p>${gift?'Gift applied':b.customer_package_id?'Paid with a package credit.':paid?'Paid online.':`${money(service.price_pence)} payable at the clinic.`}</p>`
    if(job.audience==='admin') content+=`<p>Patient: ${esc([customer?.first_name,customer?.last_name].filter(Boolean).join(' '))}</p><p><a href="https://book.ednicholls.com/admin">Open the admin dashboard for patient details and intake notes</a></p>`
    else if(job.kind!=='cancellation') content+=`<p>Tuscany Wharf, 4a Orsman Rd, London N1 5QJ</p><p>Try to arrive having eaten something light, and bring loose, comfortable clothing.</p><p>Please give at least 24 hours’ notice if you need to cancel.</p><p><a href="https://book.ednicholls.com/?cancel=${encodeURIComponent(b.cancellation_token)}">Cancel this appointment</a></p>`
  }

@@ -7,8 +7,11 @@ export async function handler(req:Request) {
     const returnUrl = new URL(input.returnUrl || 'https://book.ednicholls.com/')
     if(returnUrl.origin!=='https://book.ednicholls.com') return json({error:'Invalid return address'},400)
     returnUrl.search=''; returnUrl.hash=''
-    let payload, kind, item
-    if(input.booking) {
+    let payload, kind, item, giftPending
+    if(input.gift) {
+      giftPending=await rpc('stage_gift',{p_payload:input.gift})
+      payload={email:input.gift.buyer_email};kind='gift';item={name:giftPending.title}
+    } else if(input.booking) {
       payload=input.booking;kind='booking'
       if(!/^[0-9a-f-]{36}$/i.test(payload.service_id || '') || !payload.email || JSON.stringify(payload).length>50000) return json({error:'Invalid booking details'},400)
       item=(await db(`services?id=eq.${payload.service_id}&active=eq.true`))[0]
@@ -24,7 +27,7 @@ export async function handler(req:Request) {
       item=(await db(`packages?id=eq.${input.packageId}&active=eq.true`))[0]
     } else return json({error:'Missing booking or package'},400)
     if(!item) return json({error:'Item unavailable'},400)
-    const pending=await rpc('stage_checkout',{p_kind:kind,p_payload:payload})
+    const pending=giftPending || await rpc('stage_checkout',{p_kind:kind,p_payload:payload})
     const session=await stripe('checkout/sessions',{
       mode:'payment','payment_method_types[0]':'card','line_items[0][price_data][currency]':'gbp',
       'line_items[0][price_data][product_data][name]':item.name,'line_items[0][price_data][unit_amount]':String(pending.amount),

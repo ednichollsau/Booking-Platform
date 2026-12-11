@@ -117,6 +117,7 @@
     @keyframes shimmer { 0% { background-position: -200% 0; } 100% { background-position: 200% 0; } }
     .skeleton { background: linear-gradient(90deg, #f0ece5 25%, #f8f5ee 50%, #f0ece5 75%); background-size: 200% 100%; animation: shimmer 1.5s infinite; border-radius: 8px; }
   </style>
+<link rel="stylesheet" href="gift-redemption.css">
 </head>
 <body>
   <div id="app">
@@ -125,7 +126,7 @@
         <div class="section-topbar">
           <button id="back-btn" class="hidden">← Back</button>
           <div class="flex-1"></div>
-          <div id="auth-status"></div>
+          <a href="gifts.html" target="_top" class="text-sm underline mr-4">Gift a treatment</a><div id="auth-status"></div>
         </div>
         <div class="section-content">
           <div id="view"></div>
@@ -136,6 +137,8 @@
   </div>
 
   <script type="module">
+    import {giftMarkup,wireGift} from "./gift-redemption.mjs";
+
     import {CLINIC_TZ, dateKey, wallTime, calendarToday, calendarKey, clinicSlots} from "./clinic-time.mjs"
     import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7'
 
@@ -265,7 +268,7 @@ By confirming below, I affirm my voluntary consent and understanding of the enti
       try {
         const i = JSON.parse(raw)
         state.flow = i.flow
-        state.selectedService = state.services.find(s => s.id === i.selectedServiceId) || null
+        state.giftApplied = false; state.selectedService = state.services.find(s => s.id === i.selectedServiceId) || null
         state.selectedPackage = state.packages.find(p => p.id === i.selectedPackageId) || null
         if (i.selectedSlotStart && i.selectedSlotEnd) {
           state.selectedSlot = { start: new Date(i.selectedSlotStart), end: new Date(i.selectedSlotEnd), booked: false }
@@ -522,7 +525,7 @@ By confirming below, I affirm my voluntary consent and understanding of the enti
       `
       viewEl.querySelectorAll('.service-btn').forEach(btn => {
         btn.addEventListener('click', () => {
-          state.selectedService = state.services.find(s => s.id === btn.dataset.service)
+          state.giftApplied = false; state.selectedService = state.services.find(s => s.id === btn.dataset.service)
           state.selectedPackage = null
           // If the signed-in user has package sessions remaining for this service, use the package
           selectCustomerPackage((state.allCustomerPackages || []).find(p=>(state.allCustomerBalances || []).some(b=>b.customer_package_id===p.id && b.service_id===state.selectedService.id && b.sessions_remaining>0)))
@@ -657,7 +660,7 @@ By confirming below, I affirm my voluntary consent and understanding of the enti
       // Continue to next step
       const contents = state.packageContents[state.selectedPackage.id] || []
       if (contents.length === 1) {
-        state.selectedService = state.services.find(s => s.id === contents[0].service_id)
+        state.giftApplied = false; state.selectedService = state.services.find(s => s.id === contents[0].service_id)
         setView('date-select', false)
       } else {
         setView('pick-package-service', false)
@@ -785,7 +788,7 @@ By confirming below, I affirm my voluntary consent and understanding of the enti
       `
       viewEl.querySelectorAll('.service-pick').forEach(btn => {
         btn.addEventListener('click', () => {
-          state.selectedService = state.services.find(s => s.id === btn.dataset.service)
+          state.giftApplied = false; state.selectedService = state.services.find(s => s.id === btn.dataset.service)
           setView('date-select')
         })
       })
@@ -1034,6 +1037,12 @@ By confirming below, I affirm my voluntary consent and understanding of the enti
       })
     }
 
+    function mountGift(getBooking){
+      wireGift(viewEl,{validate:async code=>{const r=await fetch(`${SUPABASE_URL}/rest/v1/rpc/validate_gift`,{method:'POST',headers:{apikey:SUPABASE_KEY,'Content-Type':'application/json'},body:JSON.stringify({p_code:code,p_service_id:state.selectedService.id})});if(!r.ok)throw Error('Unable to check gift');return r.json()},
+      redeem:async(code,request,booking)=>{await authedFetch('rpc/redeem_gift',{method:'POST',body:JSON.stringify({p_code:code,p_request_id:request,p_booking:booking})})},getBooking,
+      onSuccess:async()=>{state.giftApplied=true;clearIntent();setView('success',false)}});
+    }
+
     function renderIntake() {
       const s = state.selectedService
       const slot = state.selectedSlot
@@ -1059,6 +1068,7 @@ By confirming below, I affirm my voluntary consent and understanding of the enti
             ${showPayChoice ? `
               <button id="pay-online-btn" type="button" class="btn-primary w-full py-4 rounded-lg font-semibold">Pay ${fmt.money(s.price_pence)} now</button>
               <button id="pay-clinic-btn" type="button" class="btn-secondary w-full py-4 rounded-lg font-semibold">Reserve — pay at clinic</button>
+              ${giftMarkup()}
             ` : `
               <button id="confirm-btn" type="button" class="btn-primary w-full py-4 rounded-lg font-semibold">Confirm booking</button>
             `}
@@ -1066,6 +1076,7 @@ By confirming below, I affirm my voluntary consent and understanding of the enti
         </div>
       `
 
+      if(showPayChoice) mountGift(()=>({p_email:state.customer?.email,p_first_name:state.customer?.first_name,p_last_name:state.customer?.last_name,p_service_id:s.id,p_starts_at:slot.start.toISOString(),p_ends_at:slot.end.toISOString(),p_intake_response:null,p_general_consent_version:GENERAL_CONSENT_VERSION}));
       const notYouLink = document.getElementById('not-you-link')
       if (notYouLink) {
         notYouLink.addEventListener('click', (e) => {
@@ -1327,6 +1338,7 @@ By confirming below, I affirm my voluntary consent and understanding of the enti
             <div class="pt-2 space-y-2">
               <button id="pay-online-btn" type="button" class="btn-primary w-full py-4 rounded-lg font-semibold">Pay ${fmt.money(s.price_pence)} now</button>
               <button id="pay-clinic-btn" type="button" class="btn-secondary w-full py-4 rounded-lg font-semibold">Reserve — pay at clinic</button>
+              ${giftMarkup()}
             </div>
           </form>
         </div>
@@ -1416,6 +1428,8 @@ By confirming below, I affirm my voluntary consent and understanding of the enti
           p_general_consent_version: GENERAL_CONSENT_VERSION,
         }
       }
+
+      mountGift(()=>{const data=getFormData();if(!data)return null;state.customer={email:data.email,first_name:data.first_name,last_name:data.last_name};return rpcArgsFromData(data)});
 
       // Clear invalid state on any input
       form.addEventListener('input', (e) => {
@@ -1584,7 +1598,7 @@ By confirming below, I affirm my voluntary consent and understanding of the enti
       viewEl.querySelectorAll('.pkg-book-btn').forEach(btn => {
         btn.addEventListener('click', () => {
           const svcId = btn.dataset.pkgSvc
-          state.selectedService = state.services.find(s => s.id === svcId)
+          state.giftApplied = false; state.selectedService = state.services.find(s => s.id === svcId)
           state.selectedPackage = (state.packages.find(p => p.id === state.customerPackage.package_id) || {id:state.customerPackage.id,name:state.customerPackage.custom_name})
           state.flow = 'package'
           setView('date-select')
@@ -1678,7 +1692,8 @@ By confirming below, I affirm my voluntary consent and understanding of the enti
             <div class="text-xs font-semibold text-[var(--text-muted)] uppercase tracking-widest mb-2">Your appointment</div>
             <div class="font-semibold text-lg mb-1">${esc(state.selectedService.name)}</div>
             <div class="text-[var(--text-muted)]">${fmt.dateLong(state.selectedSlot.start)} at ${fmt.time(state.selectedSlot.start)}</div>
-            ${state.customerPackage ? `<div class="text-sm text-[var(--accent)] font-semibold mt-3">1 session used from your package</div>` : ''}
+            ${state.giftApplied ? '<div class="text-sm text-[var(--accent)] font-semibold mt-3">Gift applied</div>' : ''}
+            ${!state.giftApplied && state.customerPackage ? `<div class="text-sm text-[var(--accent)] font-semibold mt-3">1 session used from your package</div>` : ''}
           </div>
           <button id="home-btn" class="btn-secondary px-6 py-3 rounded-lg">Book another session</button>
         </div>

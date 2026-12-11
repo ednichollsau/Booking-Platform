@@ -1,0 +1,50 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {readFile} from 'node:fs/promises';import {PGlite} from '@electric-sql/pglite';
+test('gift lifecycle: payment, sharing, booking, cancellation and permissions',async t=>{const db=new PGlite();try{
+for(const file of ['tests/baseline.sql','database/booking-integrity.sql','database/payments.sql','database/notifications.sql','database/account-privacy.sql','database/admin-tools.sql','database/subscribers.sql','database/gifts.sql'])await db.exec(await readFile(file,'utf8'));
+const scalar=async(sql,args=[])=>Object.values((await db.query(sql,args)).rows[0])[0];
+const sid=await scalar("insert into services(slug,name,duration_minutes,price_pence,slot_interval_minutes,concurrent_capacity) values('multi-bed','Multi-bed',45,3500,15,3) returning id");
+const other=await scalar("insert into services(slug,name,duration_minutes,price_pence) values('private','Private',60,7000) returning id");
+await db.query("insert into availability_rules(day_of_week,start_time,end_time,service_id) select d,'09:00','21:00',$1 from generate_series(0,6) d",[sid]);
+const pid=await scalar("insert into packages(slug,name,total_sessions,price_pence) values('mixed','Mixed',4,16000) returning id");
+await db.query('insert into package_contents(package_id,service_id,quantity) values($1,$2,3),($1,$3,1)',[pid,sid,other]);
+const payload={buyer_email:'buyer@example.test',recipient_email:'gift@example.test',sender_name:'Sender',recipient_name:'Recipient',package_id:pid,delivery_at:new Date(Date.now()+86400000).toISOString()};
+const order=await scalar('select stage_gift($1)',[payload]);
+await t.test('server prices package and creates no codes before payment',async()=>{assert.equal(order.amount,16000);assert.equal(await scalar('select count(*)::int from gift_codes'),0)});
+await t.test('payment issues exact service codes once and schedules delivery',async()=>{const complete=()=>scalar('select complete_checkout($1,$2,$3,$4,$5)',[order.id,'cs_gift','pi_gift',16000,'gbp']);assert.equal((await complete()).status,'completed');await complete();assert.equal(await scalar('select count(*)::int from gift_codes'),4);assert.equal(await scalar('select count(*)::int from gift_codes where service_id=$1',[sid]),3);assert.equal(await scalar("select count(*)::int from notification_jobs where kind='gift' and next_attempt_at>now()"),1)});
+let codes=(await db.query('select code from gift_codes where service_id=$1 order by code',[sid])).rows.map(x=>x.code);
+let bid;const booking=async(time,email='first@example.test')=>({p_email:email,p_service_id:sid,p_starts_at:await scalar("select ((current_date+7+($1::time)) at time zone 'Europe/London')",[time]),p_ends_at:await scalar("select ((current_date+7+($1::time)) at time zone 'Europe/London')+interval '45 minutes'",[time])});
+const req='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+await t.test('checking does not spend; wrong treatment is explained',async()=>{assert.equal((await scalar('select validate_gift($1,$2)',[codes[0],sid])).message,'Gift applied');assert.equal((await scalar('select validate_gift($1,$2)',[codes[0],other])).valid,false);assert.equal(await scalar("select count(*)::int from gift_codes where state='available'"),4)});
+await t.test('failed booking rolls back credit, successful retry is idempotent',async()=>{const bad=await booking('08:00');await assert.rejects(scalar('select redeem_gift($1,$2,$3)',[codes[0],req,bad]),/outside/);assert.equal((await scalar('select validate_gift($1,$2)',[codes[0],sid])).valid,true);const b=await booking('10:00');bid=await scalar('select redeem_gift($1,$2,$3)',[codes[0],req,b]);assert.equal(await scalar('select redeem_gift($1,$2,$3)',[codes[0],req,b]),bid);await assert.rejects(scalar('select redeem_gift($1,$2,$3)',[codes[0],'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',b]),/no longer available/)});
+await t.test('different people can redeem separate codes from same gift',async()=>{await scalar('select redeem_gift($1,$2,$3)',[codes[1],'cccccccc-cccc-4ccc-8ccc-cccccccccccc',await booking('11:00','friend@example.test')]);assert.equal(await scalar('select count(distinct customer_id)::int from bookings'),2)});
+await t.test('early cancellation restores once and gift has no expiry',async()=>{const token=await scalar('select cancellation_token from bookings where id=$1',[bid]);await scalar('select cancel_booking_by_token($1)',[token]);await scalar('select cancel_booking_by_token($1)',[token]);assert.equal((await scalar('select validate_gift($1,$2)',[codes[0],sid])).valid,true);assert.equal(await scalar('select redeem_gift($1,$2,$3)',[codes[0],req,await booking('10:00')]),bid);assert.equal((await scalar('select validate_gift($1,$2)',[codes[0],sid])).valid,true);await db.query("update gift_codes set created_at=now()-interval '10 years'");assert.equal((await scalar('select validate_gift($1,$2)',[codes[2],sid])).valid,true)});
+await t.test('late cancellation does not restore code; rescheduling keeps it attached',async()=>{const b=await scalar('select redeem_gift($1,$2,$3)',[codes[2],'dddddddd-dddd-4ddd-8ddd-dddddddddddd',await booking('12:00')]);await db.exec('alter table bookings disable trigger bookings_no_overlap_check');await db.query("update bookings set starts_at=now()+interval '2 hours',ends_at=now()+interval '2 hours 45 minutes' where id=$1",[b]);await db.exec('alter table bookings enable trigger bookings_no_overlap_check');assert.equal(await scalar('select booking_id from gift_codes where code=$1',[codes[2]]),b);await db.query("update bookings set status='cancelled' where id=$1",[b]);assert.equal((await scalar('select validate_gift($1,$2)',[codes[2],sid])).valid,false)});
+await t.test('wrong amount cannot issue a gift',async()=>{const o=await scalar('select stage_gift($1)',[payload]);assert.equal((await scalar('select complete_checkout($1,$2,$3,$4,$5)',[o.id,'cs_bad','pi_bad',1,'gbp'])).status,'refund_required');assert.equal(await scalar('select count(*)::int from gift_codes where order_id=$1',[o.id]),0)});
+await t.test('scheduled delivery is not overdue and starts retry window when due',async()=>{
+ const admin=await scalar("insert into auth.users values(gen_random_uuid(),'acu@ednicholls.com',now()) returning id");
+ await db.exec(`set request.jwt.claim.sub='${admin}'`);
+ await db.query("update notification_jobs set created_at=now()-interval '30 days' where kind='gift'");
+ assert.equal((await scalar('select admin_operational_issues()')).emails.filter(j=>j.kind==='gift').length,0);
+ assert.equal((await db.query('select * from claim_notifications()')).rows.filter(j=>j.kind==='gift').length,0);
+ await db.query("update notification_jobs set next_attempt_at=now()-interval '1 minute' where kind='gift'");
+ const jobs=(await db.query('select * from claim_notifications()')).rows.filter(j=>j.kind==='gift');
+ assert.equal(jobs.length,1);assert.equal(jobs[0].attempts,1);assert.ok(jobs[0].first_attempt_at);
+ await db.exec("set request.jwt.claim.sub=''");
+});
+await t.test('gift history is admin-only and does not disclose bearer codes',async()=>{
+ await assert.rejects(scalar('select admin_gift_redemptions()'),/Not authorized/);
+ const admin=await scalar("select id from auth.users where email='acu@ednicholls.com'");
+ await db.exec(`set request.jwt.claim.sub='${admin}';set role authenticated`);
+ const history=await scalar('select admin_gift_redemptions()');assert.equal(history.length,3);assert.ok(history.some(r=>r.restored_at));assert.ok(!JSON.stringify(history).includes(codes[0]));
+ await db.exec("reset role;set request.jwt.claim.sub=''");
+});
+await t.test('signed-in gift redemption records consent and uses the signed-in customer',async()=>{
+ const uid=await scalar("insert into auth.users values(gen_random_uuid(),'signed@example.test',now()) returning id");
+ const cid=await scalar("insert into customers(email,auth_user_id) values('signed@example.test',$1) returning id",[uid]);
+ await db.exec(`set request.jwt.claim.sub='${uid}';set role authenticated`);
+ const b=await scalar('select redeem_gift($1,$2,$3)',[codes[0],'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',await booking('13:00','other@example.test')]);
+ await db.exec("reset role;set request.jwt.claim.sub=''");
+ const row=(await db.query('select customer_id,session_consent_ack_at from bookings where id=$1',[b])).rows[0];assert.equal(row.customer_id,cid);assert.ok(row.session_consent_ack_at);
+});
+await t.test('public cannot read codes, issue gifts or use admin functions',async()=>{await db.exec('set role anon');await assert.rejects(db.query('select * from gift_codes'),/permission denied/);await assert.rejects(db.query('select stage_gift($1)',[payload]),/permission denied/);await assert.rejects(db.query('select admin_gifts()'),/permission denied/);await db.exec('reset role')});
+}finally{await db.close()}});

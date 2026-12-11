@@ -86,7 +86,7 @@
             <button data-tab="today" class="tab active">Today</button>
             <button data-tab="upcoming" class="tab">Upcoming</button>
             <button data-tab="customers" class="tab">Customers</button>
-            <button data-tab="subscribers" class="tab">Email list</button>
+            <button data-tab="subscribers" class="tab">Email list</button><button data-tab="gifts" class="tab">Gifts</button>
             <button data-tab="availability" class="tab">Availability</button>
             <button id="new-booking-btn" class="btn-primary ml-2 px-3 py-2 rounded-lg text-sm">+ New booking</button>
           </nav>
@@ -320,6 +320,7 @@
         authedFetch('availability_overrides?select=*&order=date').catch(() => []),
       ])
       try { state.operationalIssues = await authedFetch('rpc/admin_operational_issues', {method:'POST',body:'{}'}) } catch { state.operationalIssues = null }
+      state.giftRedemptions = await authedFetch('rpc/admin_gift_redemptions', {method:'POST',body:'{}'})
       state.bookings = bookings || []
       state.customers = customers || []
       state.services = services || []
@@ -341,6 +342,7 @@
 
     function svc(id) { return state.services.find(s => s.id === id) }
     function cust(id) { return state.customers.find(c => c.id === id) }
+    function giftStatus(id) { const g = (state.giftRedemptions || []).find(g => g.booking_id === id); return g ? (g.restored_at ? 'Gift credit returned' : 'Gift applied') : '' }
     function pkg(id) { return state.packages.find(p => p.id === id) }
     function custPkg(id) { return state.customerPackages.find(cp => cp.id === id) }
     function isToday(date) {
@@ -355,6 +357,7 @@
         case 'customers': return renderCustomers()
         case 'availability': return renderAvailability()
         case 'subscribers': return renderSubscribers()
+        case 'gifts': return renderGifts()
       }
     }
 
@@ -401,7 +404,7 @@
                 const pkgName = cp ? (cp.custom_name || pkg(cp.package_id)?.name) : null
                 return `<div data-id="${b.id}" class="booking-row card card-hover rounded-xl p-4 flex items-center gap-4 cursor-pointer">
                   <div class="text-center min-w-[72px]"><div class="display text-xl">${fmt.time(new Date(b.starts_at))}</div><div class="text-xs text-[var(--text-muted)]">${s?.duration_minutes}min</div></div>
-                  <div class="flex-1"><div class="font-semibold">${esc(c?.first_name)} ${esc(c?.last_name)}</div><div class="text-sm text-[var(--text-muted)]">${esc(s?.name)}${pkgName ? ` · ${esc(pkgName)}` : ''}</div></div>
+                  <div class="flex-1"><div class="font-semibold">${esc(c?.first_name)} ${esc(c?.last_name)}</div><div class="text-sm text-[var(--text-muted)]">${esc(s?.name)}${pkgName ? ` · ${esc(pkgName)}` : ''}${giftStatus(b.id) ? ` · ${giftStatus(b.id)}` : ''}</div></div>
                   <span class="badge badge-${b.status}">${b.status}</span>
                 </div>`
               }).join('')}
@@ -435,7 +438,7 @@
                   const pkgName = cp ? (cp.custom_name || pkg(cp.package_id)?.name) : null
                   return `<div data-id="${b.id}" class="booking-row card card-hover rounded-xl p-4 flex items-center gap-4 cursor-pointer">
                     <div class="text-center min-w-[72px]"><div class="display text-xl">${fmt.time(new Date(b.starts_at))}</div><div class="text-xs text-[var(--text-muted)]">${s?.duration_minutes}min</div></div>
-                    <div class="flex-1"><div class="font-semibold">${esc(c?.first_name)} ${esc(c?.last_name)}</div><div class="text-sm text-[var(--text-muted)]">${esc(s?.name)}${pkgName ? ` · ${esc(pkgName)}` : ''}</div></div>
+                    <div class="flex-1"><div class="font-semibold">${esc(c?.first_name)} ${esc(c?.last_name)}</div><div class="text-sm text-[var(--text-muted)]">${esc(s?.name)}${pkgName ? ` · ${esc(pkgName)}` : ''}${giftStatus(b.id) ? ` · ${giftStatus(b.id)}` : ''}</div></div>
                     <span class="badge badge-${b.status}">${b.status}</span>
                   </div>`
                 }).join('')}
@@ -898,6 +901,7 @@
             <div class="mt-2 flex gap-2 items-center">
               <span class="badge badge-${b.status}">${b.status}</span>
               ${pkgName ? `<span class="badge badge-package">${esc(pkgName)}</span>` : ''}
+              ${giftStatus(b.id) ? `<span class="badge badge-package">${giftStatus(b.id)}</span>` : ''}
             </div>
           </div>
           <div class="mb-6">
@@ -950,7 +954,7 @@
       })
       const cancelBtn = document.getElementById('cancel-booking')
       if (cancelBtn) cancelBtn.addEventListener('click', async () => {
-        if (!confirm('Cancel this booking? If it was paid via package, the session will be returned to the patient.')) return
+        if (!confirm('Cancel this booking? Package credits are returned. Gift codes are restored when cancelled at least 24 hours before the appointment.')) return
         try {
           await authedFetch(`bookings?id=eq.${b.id}`, {
             method: 'PATCH',
@@ -1031,6 +1035,23 @@
     }
 
 
+
+    function giftHistory(orderId) {
+      const redemptions = (state.giftRedemptions || []).filter(r => r.order_id === orderId);
+      if (!redemptions.length) return '';
+      return `<details class="mt-2"><summary class="cursor-pointer underline">Treatment history (${redemptions.length})</summary>${redemptions.map(r => {
+        const booking = state.bookings.find(b => b.id === r.booking_id);
+        return `<p class="my-2">${esc(booking ? svc(booking.service_id)?.name : 'Treatment')} · ${esc(booking ? fmt.dateLong(new Date(booking.starts_at)) : new Date(r.redeemed_at).toLocaleDateString('en-GB'))}<br>${r.restored_at ? 'Credit returned' : 'Gift applied'}${booking ? ` · ${esc(booking.status)}` : ''}</p>`;
+      }).join('')}</details>`;
+    }
+
+    async function renderGifts(){
+      viewEl.innerHTML='<h1 class="text-2xl mb-4">Gifts</h1><p>Loading…</p>';
+      try{const gifts=await authedFetch('rpc/admin_gifts',{method:'POST',body:'{}'});
+      viewEl.innerHTML='<h1 class="text-2xl mb-4">Gifts</h1><div class="overflow-auto"><table class="w-full text-sm"><thead><tr><th>Gift</th><th>Recipient</th><th>Delivery</th><th>Available</th><th>Actions</th></tr></thead><tbody>'+gifts.map(g=>`<tr class="border-b"><td class="p-3">${esc(g.title)}<br>${esc(g.buyer_email)}${giftHistory(g.id)}</td><td class="p-3">${esc(g.recipient_name)}<br>${esc(g.recipient_email)}</td><td class="p-3">${esc(g.status==='cancelled'?'Cancelled':g.delivery_status==='pending'&&new Date(g.delivery_at)>new Date()?'Scheduled':g.delivery_status || g.status)}<br>${esc(new Date(g.delivery_at).toLocaleString('en-GB'))}</td><td class="p-3">${g.remaining} / ${g.total}</td><td class="p-3">${g.status==='paid'?`${g.delivery_status==='sent'?`<button data-gift-action="resend" data-id="${g.id}" class="underline mr-3">Resend</button>`:''}${Number(g.remaining)===Number(g.total)?`<button data-gift-action="cancel" data-id="${g.id}" class="underline">Cancel unused gift</button>`:''}`:''}</td></tr>`).join('')+'</tbody></table></div>'+(gifts.length?'':'<p class="py-8">No gifts purchased yet.</p>');
+      viewEl.querySelectorAll('[data-gift-action]').forEach(b=>b.onclick=async()=>{if(!confirm(b.dataset.giftAction==='cancel'?'Cancel all unused codes? This does not issue a Stripe refund.':'Resend this gift to its recipient?'))return;b.disabled=true;try{await authedFetch('rpc/admin_gift_action',{method:'POST',body:JSON.stringify({p_id:b.dataset.id,p_action:b.dataset.giftAction})});renderGifts()}catch(e){alert(e.message);b.disabled=false}});
+      }catch{viewEl.innerHTML='<h1>Gifts</h1><p>Unable to load gifts. Check that the gift migration has been deployed.</p>'}
+    }
 
     async function renderSubscribers() {
       viewEl.innerHTML='<p>Loading subscribers…</p>'
