@@ -8,3 +8,7 @@ body.embedded{background:#faf9f6;display:flow-root}
 .embedded h1{font-size:clamp(32px,5vw,48px)}
 .embedded .layout{gap:28px}
 @media(max-width:680px){.embedded .layout aside{order:initial}.embedded .layout aside .gift-art{display:none}}
+
+/* Inline shadow-root form: content participates in the booking console height. */
+:host{display:block;--ink:#303d37;--green:#52665a;--paper:#FAF8F4;--line:#dcded6}
+.gift-root{display:flow-root;background:var(--paper);color:var(--ink);font-family:Raleway,Arial,sans-serif;font-size:16px;line-height:1.5}
