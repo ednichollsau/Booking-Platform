@@ -538,7 +538,7 @@ By confirming below, I affirm my voluntary consent and understanding of the enti
         if(open&&!giftHost.shadowRoot&&!giftLoading){
           giftLoading=true;giftHost.textContent='Loading gifts…';
           try{
-            const {mountGift}=await import('./gifts.mjs?v=inline-2');
+            const {mountGift}=await import('./gifts.mjs?v=single-gifts-3');
             giftHost.textContent='';
             const root=giftHost.attachShadow({mode:'open'});
             root.innerHTML='<link rel="stylesheet" href="gifts.css?v=inline-2"><div class="gift-root embedded"><main id="gift-app" class="shell"></main></div>';
