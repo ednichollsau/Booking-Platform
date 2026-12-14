@@ -7,9 +7,14 @@ export async function handler(req:Request) {
     const returnUrl = new URL(input.returnUrl || 'https://book.ednicholls.com/')
     if(returnUrl.origin!=='https://book.ednicholls.com') return json({error:'Invalid return address'},400)
     returnUrl.search=''; returnUrl.hash=''
-    let payload, kind, item, giftPending
+    let payload, kind, item, giftPending, restoreToken
     if(input.gift) {
       giftPending=await rpc('stage_gift',{p_payload:input.gift})
+      returnUrl.pathname='/'
+      restoreToken=crypto.randomUUID().replaceAll('-','')+crypto.randomUUID().replaceAll('-','')
+      const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(restoreToken))),b=>b.toString(16).padStart(2,'0')).join('')
+      const draft=Object.fromEntries(['sender_name','buyer_email','recipient_name','recipient_email','message','delivery_at','package_id','service_id'].filter(k=>input.gift[k]!=null).map(k=>[k,input.gift[k]]))
+      await db(`gift_orders?id=eq.${giftPending.id}`,'PATCH',{checkout_draft:draft,recovery_token_hash:hash})
       payload={email:input.gift.buyer_email};kind='gift';item={name:giftPending.title}
     } else if(input.booking) {
       payload=input.booking;kind='booking'
@@ -33,7 +38,7 @@ export async function handler(req:Request) {
       'line_items[0][price_data][product_data][name]':item.name,'line_items[0][price_data][unit_amount]':String(pending.amount),
       'line_items[0][quantity]':'1',customer_email:payload.email,
       success_url:`${returnUrl}?stripe_success=1&type=${kind}&checkout_id=${pending.id}&session_id={CHECKOUT_SESSION_ID}`,
-      cancel_url:`${returnUrl}?stripe_cancel=1`, 'metadata[type]':kind,'metadata[pending_id]':pending.id,
+      cancel_url:`${returnUrl}?stripe_cancel=1${kind==='gift'?`&type=gift&checkout_id=${pending.id}#gift_restore=${restoreToken}`:''}`, 'metadata[type]':kind,'metadata[pending_id]':pending.id,
       expires_at:String(Math.floor(Date.now()/1000)+1800)
     },`checkout-${pending.id}`)
     await db(`pending_checkouts?id=eq.${pending.id}`,'PATCH',{stripe_session_id:session.id})

@@ -1,7 +1,7 @@
 export function giftMarkup(){return `<section class="gift-redemption"><button type="button" data-gift-toggle aria-expanded="false">Gift card?</button><div data-gift-panel hidden><label for="gift-code">Treatment code</label><div class="gift-input-row"><input id="gift-code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="Enter your code"><button type="button" data-gift-apply>Apply</button></div><p data-gift-message role="status" aria-live="polite"></p><button type="button" data-gift-confirm hidden>Confirm booking</button><button type="button" data-gift-remove hidden>Remove</button></div></section>`}
 export function wireGift(root,{validate,redeem,getBooking,onSuccess}){
  const panel=root.querySelector('[data-gift-panel]'),toggle=root.querySelector('[data-gift-toggle]'),input=root.querySelector('#gift-code'),apply=root.querySelector('[data-gift-apply]'),message=root.querySelector('[data-gift-message]'),confirm=root.querySelector('[data-gift-confirm]'),remove=root.querySelector('[data-gift-remove]');
- const payments=[document.getElementById('pay-online-btn'),document.getElementById('pay-clinic-btn')].filter(Boolean);
+ const payments=['#pay-online-btn','#pay-clinic-btn','#confirm-btn'].map(id=>root.querySelector(id)).filter(Boolean);
  let code='',busy=false,version=0,request=crypto.randomUUID();
  function reset(){code='';version++;request=crypto.randomUUID();confirm.hidden=true;remove.hidden=true;payments.forEach(b=>b.hidden=false);message.textContent='';}
  toggle.onclick=()=>{panel.hidden=!panel.hidden;toggle.setAttribute('aria-expanded',String(!panel.hidden));if(!panel.hidden)input.focus()};

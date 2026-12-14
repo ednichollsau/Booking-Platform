@@ -66,9 +66,32 @@ test('change email uses old and new London times across clock change',async()=>{
 })
 test('gift checkout uses server quote and does not put recipient or message in Stripe',async()=>{
  const old=globalThis.fetch,calls=[];globalThis.fetch=async(url,options={})=>{calls.push({url:String(url),...options});if(String(url).endsWith('/rpc/stage_gift'))return Response.json({id:'00000000-0000-0000-0000-000000000003',amount:16000,title:'Mixed gift'});if(String(url).includes('api.stripe.com'))return Response.json({id:'cs_gift',url:'https://checkout.stripe.com/test'});return Response.json([])};
- try{const r=await checkout(new Request('https://test',{method:'POST',body:JSON.stringify({gift:{buyer_email:'buyer@example.test',recipient_email:'recipient@example.test',message:'private gift message',price:1},returnUrl:'https://book.ednicholls.com/gifts.html'})}));assert.equal(r.status,200);const request=calls.find(c=>c.url.includes('api.stripe.com'));assert.equal(request.body.get('line_items[0][price_data][unit_amount]'),'16000');assert.equal(request.body.get('metadata[type]'),'gift');assert.ok(!String(request.body).includes('recipient'));assert.ok(!String(request.body).includes('private+gift'));}finally{globalThis.fetch=old}
+ try{const r=await checkout(new Request('https://test',{method:'POST',body:JSON.stringify({gift:{buyer_email:'buyer@example.test',recipient_email:'recipient@example.test',message:'private gift message',price:1},returnUrl:'https://book.ednicholls.com/gifts.html'})}));assert.equal(r.status,200);const request=calls.find(c=>c.url.includes('api.stripe.com'));assert.equal(request.body.get('line_items[0][price_data][unit_amount]'),'16000');assert.equal(request.body.get('metadata[type]'),'gift');assert.match(request.body.get('success_url'),/^https:\/\/book.ednicholls.com\/\?stripe_success=1&type=gift/);assert.match(request.body.get('cancel_url'),/type=gift.*#gift_restore=[a-f0-9]{64}$/);assert.ok(calls.some(c=>c.url.includes('gift_orders?')&&JSON.parse(c.body).recovery_token_hash));assert.ok(!String(request.body).includes('recipient'));assert.ok(!String(request.body).includes('private+gift'));}finally{globalThis.fetch=old}
 });
 test('gift delivery sends individual codes with escaped message and no expiry',async()=>{
  const old=globalThis.fetch;let email;globalThis.fetch=async(url,options={})=>{const p=String(url);if(p.includes('internal_settings'))return Response.json([{value:'internal'}]);if(p.includes('account_deletion_requests'))return Response.json([]);if(p.includes('/rpc/claim_notifications'))return Response.json([{id:'gift-job',kind:'gift',reference_id:'gift-order',audience:'patient',attempts:1}]);if(p.includes('gift_orders'))return Response.json([{id:'gift-order',status:'paid',recipient_name:'Jamie',recipient_email:'recipient@example.test',sender_name:'Alex',title:'Two treatments',message:'<script>bad</script>'}]);if(p.includes('gift_codes'))return Response.json([{code:'A'.repeat(32),service_id:'private',state:'available'},{code:'B'.repeat(32),service_id:'multi',state:'available'}]);if(p.includes('services'))return Response.json([{id:'private',name:'Private'},{id:'multi',name:'Multi-bed'}]);if(p==='https://api.resend.com/emails'){email=JSON.parse(options.body);return Response.json({id:'sent'})}return Response.json([])};
  try{await notifications(new Request('https://test',{method:'POST',headers:{'X-Internal-Token':'internal'}}));assert.deepEqual(email.to,['recipient@example.test']);assert.match(email.html,/AAAAAAAA-AAAAAAAA-AAAAAAAA-AAAAAAAA/);assert.match(email.html,/BBBBBBBB-BBBBBBBB-BBBBBBBB-BBBBBBBB/);assert.match(email.html,/No expiry/);assert.ok(!email.html.includes('<script>'));}finally{globalThis.fetch=old}
+});
+
+test('delivery tracking records bounces without resending an accepted gift',async()=>{
+ const old=globalThis.fetch,patches=[];let sends=0;
+ globalThis.fetch=async(url,options={})=>{const p=String(url);
+ if(p.includes('internal_settings'))return Response.json([{value:'internal'}]);
+ if(p.includes('/rpc/claim_notifications'))return Response.json([]);
+ if(p.includes('notification_jobs?provider_email_id'))return Response.json([{id:'tracked',provider_email_id:'email-1'}]);
+ if(p==='https://api.resend.com/emails/email-1')return Response.json({last_event:'bounced'});
+ if(p==='https://api.resend.com/emails'){sends++;throw Error('Must not resend')}
+ if(options.method==='PATCH')patches.push(JSON.parse(options.body));
+ return Response.json([])};
+ try{await notifications(new Request('https://test',{method:'POST',headers:{'X-Internal-Token':'internal'}}));assert.equal(sends,0);assert.ok(patches.some(p=>p.provider_delivery_status==='bounced'&&p.delivery_check_error===null))}finally{globalThis.fetch=old}
+});
+test('delivery tracking permission failure is visible and does not change acceptance',async()=>{
+ const old=globalThis.fetch,patches=[];
+ globalThis.fetch=async(url,options={})=>{const p=String(url);
+ if(p.includes('internal_settings'))return Response.json([{value:'internal'}]);
+ if(p.includes('notification_jobs?provider_email_id'))return Response.json([{id:'tracked',provider_email_id:'email-1'}]);
+ if(p==='https://api.resend.com/emails/email-1')return new Response('',{status:403});
+ if(options.method==='PATCH')patches.push(JSON.parse(options.body));
+ return Response.json([])};
+ try{await notifications(new Request('https://test',{method:'POST',headers:{'X-Internal-Token':'internal'}}));assert.ok(patches.some(p=>p.delivery_check_error?.includes('403')));assert.ok(!patches.some(p=>p.provider_delivery_status))}finally{globalThis.fetch=old}
 });

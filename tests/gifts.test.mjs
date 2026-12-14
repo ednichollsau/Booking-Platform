@@ -1,6 +1,6 @@
 import test from 'node:test';import assert from 'node:assert/strict';import {readFile} from 'node:fs/promises';import {PGlite} from '@electric-sql/pglite';
 test('gift lifecycle: payment, sharing, booking, cancellation and permissions',async t=>{const db=new PGlite();try{
-for(const file of ['tests/baseline.sql','database/booking-integrity.sql','database/payments.sql','database/notifications.sql','database/account-privacy.sql','database/admin-tools.sql','database/subscribers.sql','database/gifts.sql'])await db.exec(await readFile(file,'utf8'));
+for(const file of ['tests/baseline.sql','database/booking-integrity.sql','database/payments.sql','database/notifications.sql','database/account-privacy.sql','database/admin-tools.sql','database/subscribers.sql','database/gifts.sql','database/gift-experience.sql'])await db.exec(await readFile(file,'utf8'));
 const scalar=async(sql,args=[])=>Object.values((await db.query(sql,args)).rows[0])[0];
 const sid=await scalar("insert into services(slug,name,duration_minutes,price_pence,slot_interval_minutes,concurrent_capacity) values('multi-bed','Multi-bed',45,3500,15,3) returning id");
 const other=await scalar("insert into services(slug,name,duration_minutes,price_pence) values('private','Private',60,7000) returning id");
@@ -9,6 +9,20 @@ const pid=await scalar("insert into packages(slug,name,total_sessions,price_penc
 await db.query('insert into package_contents(package_id,service_id,quantity) values($1,$2,3),($1,$3,1)',[pid,sid,other]);
 const payload={buyer_email:'buyer@example.test',recipient_email:'gift@example.test',sender_name:'Sender',recipient_name:'Recipient',package_id:pid,delivery_at:new Date(Date.now()+86400000).toISOString()};
 const order=await scalar('select stage_gift($1)',[payload]);
+await t.test('checkout recovery requires separate secret, expires, and cannot expose a paid gift',async()=>{
+ const token='a'.repeat(64),draft={recipient_name:'Recipient',package_id:pid};
+ await db.query("update gift_orders set checkout_draft=$1,recovery_token_hash=encode(sha256(convert_to($2,'UTF8')),'hex') where id=$3",[draft,token,order.id]);
+ assert.equal(await scalar('select gift_checkout_draft($1,$2)',[order.id,'b'.repeat(64)]),null);
+ await db.exec('set role anon');
+ assert.deepEqual(await scalar('select gift_checkout_draft($1,$2)',[order.id,token]),draft);
+ await assert.rejects(db.query('select checkout_draft from gift_orders'),/permission denied/);
+ await db.exec('reset role');
+ await db.query("update gift_orders set created_at=now()-interval '25 hours' where id=$1",[order.id]);
+ assert.equal(await scalar('select gift_checkout_draft($1,$2)',[order.id,token]),null);
+ await db.query("update gift_orders set created_at=now(),status='paid' where id=$1",[order.id]);
+ assert.equal(await scalar('select gift_checkout_draft($1,$2)',[order.id,token]),null);
+ await db.query("update gift_orders set status='pending' where id=$1",[order.id]);
+});
 await t.test('server prices package and creates no codes before payment',async()=>{assert.equal(order.amount,16000);assert.equal(await scalar('select count(*)::int from gift_codes'),0)});
 await t.test('payment issues exact service codes once and schedules delivery',async()=>{const complete=()=>scalar('select complete_checkout($1,$2,$3,$4,$5)',[order.id,'cs_gift','pi_gift',16000,'gbp']);assert.equal((await complete()).status,'completed');await complete();assert.equal(await scalar('select count(*)::int from gift_codes'),4);assert.equal(await scalar('select count(*)::int from gift_codes where service_id=$1',[sid]),3);assert.equal(await scalar("select count(*)::int from notification_jobs where kind='gift' and next_attempt_at>now()"),1)});
 let codes=(await db.query('select code from gift_codes where service_id=$1 order by code',[sid])).rows.map(x=>x.code);

@@ -538,11 +538,13 @@ By confirming below, I affirm my voluntary consent and understanding of the enti
         if(open&&!giftHost.shadowRoot&&!giftLoading){
           giftLoading=true;giftHost.textContent='Loading gifts…';
           try{
-            const {mountGift}=await import('./gifts.mjs?v=single-gifts-3');
+            const {mountGift}=await import('./gifts.mjs?v=gift-flow-4');
             giftHost.textContent='';
             const root=giftHost.attachShadow({mode:'open'});
             root.innerHTML='<link rel="stylesheet" href="gifts.css?v=inline-2"><div class="gift-root embedded"><main id="gift-app" class="shell"></main></div>';
-            mountGift(root,{inline:true});
+            const giftReturn=new URLSearchParams(location.search).get('type')==='gift';
+            mountGift(root,{inline:true,returnParams:giftReturn?location.search:null});
+            if(giftReturn)giftPanel.scrollIntoView({block:'start'});
           }catch{giftHost.textContent='Unable to load gifts. Close and reopen to try again.'}
           finally{giftLoading=false}
         }
@@ -1085,22 +1087,22 @@ By confirming below, I affirm my voluntary consent and understanding of the enti
           <div class="card rounded-xl p-4 mb-6">
             <div class="font-semibold mb-1">${esc(s.name)}</div>
             <div class="text-sm text-[var(--text-muted)]">${fmt.dateLong(slot.start)} at ${fmt.time(slot.start)}</div>
-            <div class="text-sm text-[var(--text-muted)] mt-1">${usingPackage ? `Using ${esc(state.selectedPackage?.name || 'your package')}` : `${fmt.money(s.price_pence)} · ${s.duration_minutes} min`}</div>
+            <div class="text-sm text-[var(--text-muted)] mt-1">${usingPackage ? `Package credit available · ${esc(state.selectedPackage?.name || 'your package')}` : `${fmt.money(s.price_pence)} · ${s.duration_minutes} min`}</div>
           </div>
           <div id="intake-error" class="hidden text-sm text-red-600 mb-3"></div>
           <div class="space-y-2">
             ${showPayChoice ? `
               <button id="pay-online-btn" type="button" class="btn-primary w-full py-4 rounded-lg font-semibold">Pay ${fmt.money(s.price_pence)} now</button>
               <button id="pay-clinic-btn" type="button" class="btn-secondary w-full py-4 rounded-lg font-semibold">Reserve — pay at clinic</button>
-              ${giftMarkup()}
             ` : `
               <button id="confirm-btn" type="button" class="btn-primary w-full py-4 rounded-lg font-semibold">Confirm booking</button>
             `}
+            ${giftMarkup()}
           </div>
         </div>
       `
 
-      if(showPayChoice) mountGift(()=>({p_email:state.customer?.email,p_first_name:state.customer?.first_name,p_last_name:state.customer?.last_name,p_service_id:s.id,p_starts_at:slot.start.toISOString(),p_ends_at:slot.end.toISOString(),p_intake_response:null,p_general_consent_version:GENERAL_CONSENT_VERSION}));
+      mountGift(()=>({p_email:state.customer?.email,p_first_name:state.customer?.first_name,p_last_name:state.customer?.last_name,p_service_id:s.id,p_starts_at:slot.start.toISOString(),p_ends_at:slot.end.toISOString(),p_intake_response:null,p_general_consent_version:GENERAL_CONSENT_VERSION}));
       const notYouLink = document.getElementById('not-you-link')
       if (notYouLink) {
         notYouLink.addEventListener('click', (e) => {
@@ -1889,12 +1891,12 @@ By confirming below, I affirm my voluntary consent and understanding of the enti
         renderCancelConfirm(cancelToken)
         return
       }
-      if (params.get('stripe_cancel') === '1') {
+      if (params.get('stripe_cancel') === '1' && params.get('type')!=='gift') {
         window.history.replaceState({}, '', window.location.pathname)
         handleStripeCancel()
         return
       }
-      if (params.get('stripe_success') === '1') {
+      if (params.get('stripe_success') === '1' && params.get('type')!=='gift') {
         const type = params.get('type') || 'package'
         if (type === 'booking' || params.get('checkout_id')) {
           await handleBookingPaidReturn()
@@ -1939,6 +1941,7 @@ By confirming below, I affirm my voluntary consent and understanding of the enti
           return
         }
         render()
+        if(params.get('type')==='gift')viewEl.querySelector('#gift-purchase-toggle')?.click();
       } catch (err) {
         viewEl.innerHTML = `<div class="text-center text-red-600">Failed to load: ${esc(err.message)}</div>`
       }

@@ -1,4 +1,5 @@
 import {db,rpc,env} from './api.ts'
+import {giftEmail} from './gift-email.ts'
 const esc=(v:unknown)=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!))
 const date=(s:string)=>new Date(s).toLocaleDateString('en-GB',{timeZone:'Europe/London',weekday:'long',day:'numeric',month:'long',year:'numeric'})
 const time=(s:string)=>new Date(s).toLocaleTimeString('en-GB',{timeZone:'Europe/London',hour:'2-digit',minute:'2-digit'})
@@ -6,7 +7,7 @@ const money=(n:number)=>`£${(n/100).toFixed(2)}`
 const first=async(path:string)=>(await db(path))[0]
 const frame=(heading:string,content:string)=>`<!doctype html><html><body style="font-family:Arial,sans-serif;color:#2a2722;background:#faf8f4;padding:24px"><main style="max-width:560px;margin:auto"><h1 style="font-family:Georgia,serif">${esc(heading)}</h1>${content}<p>Ed Nicholls Acupuncture</p><p><a href="mailto:acu@ednicholls.com">acu@ednicholls.com</a></p></main></body></html>`
 async function message(job:any) {
- let customer, heading, content, subject
+ let customer, heading, content, subject, html
  if(job.kind==='delivery_test') {
    heading='Booking system delivery test';subject=heading
    content='<p>This is the delivery test approved by Ed. It was sent through the booking system notification queue.</p><p>No appointment has been created and this email contains no patient information.</p>'
@@ -21,9 +22,7 @@ async function message(job:any) {
    else {
      const codes=await db(`gift_codes?order_id=eq.${gift.id}&select=code,service_id,state`)
      const services=await db('services?select=id,name')
-     content+=`<p>${esc(gift.message).replace(/\n/g,'<br>')}</p>`
-     for(const c of codes) content+=`<p><strong>${esc(services.find((s:any)=>s.id===c.service_id)?.name || 'Treatment')}</strong><br><span style="font-family:monospace">${esc(c.code.match(/.{1,8}/g).join('-'))}</span>${c.state==='available'?'':`<br><em>${c.state==='redeemed'?'Already used':'Cancelled'}</em>`}</p>`
-     content+='<p>One code per treatment. No expiry. Keep them or share them with someone you love.</p><p>Choose your appointment, then select “Gift card?” at the payment step and enter one code.</p><p><a href="https://book.ednicholls.com/">Book a treatment</a></p>'
+     html=giftEmail(gift,codes,services)
    }
  } else if(job.kind==='package') {
    const cp=await first(`customer_packages?id=eq.${job.reference_id}`)
@@ -53,7 +52,7 @@ async function message(job:any) {
  }
  const recipient=job.audience==='admin'?'acu@ednicholls.com':customer?.email
  if(!recipient || /@(noemail|deleted)\.local$/.test(recipient)) return null
- return {from:'Ed Nicholls Acupuncture <bookings@ednicholls.com>',to:[recipient],reply_to:'acu@ednicholls.com',subject,html:frame(heading,content)}
+ return {from:'Ed Nicholls Acupuncture <bookings@ednicholls.com>',to:[recipient],reply_to:'acu@ednicholls.com',subject,html:html || frame(heading,content)}
 }
 export async function handler(req:Request) {
  if(req.method!=='POST') return new Response('Method not allowed',{status:405})
@@ -61,6 +60,11 @@ export async function handler(req:Request) {
  if(!supplied) return new Response('Unauthorized',{status:401})
  const secret=await first('internal_settings?name=eq.notification_token&select=value')
  if(!secret || supplied!==secret.value) return new Response('Unauthorized',{status:401})
+ // Read-only health probe uses the same private worker credential; no email is sent.
+ if(req.headers.get('X-Delivery-Check')==='1'){
+  const response=await fetch('https://api.resend.com/emails?limit=1',{headers:{Authorization:`Bearer ${env('RESEND_API_KEY')}`}})
+  return new Response(JSON.stringify({delivery_access:response.status}),{headers:{'Content-Type':'application/json'}})
+ }
  // Delete authentication identities through the supported admin API; failed requests remain queued.
  const deletions=await db('account_deletion_requests?completed_at=is.null&limit=20')
  for(const deletion of deletions) {
@@ -73,11 +77,13 @@ export async function handler(req:Request) {
  for(const job of jobs) {
    try {
      const body=await message(job)
+     let providerId:string|null=null
      if(body) {
        const response=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:`Bearer ${env('RESEND_API_KEY')}`,'Content-Type':'application/json','Idempotency-Key':`notification-${job.id}`},body:JSON.stringify(body)})
        if(!response.ok) throw new Error(`Email provider returned ${response.status}`)
+       providerId=(await response.json()).id || null
      }
-     await db(`notification_jobs?id=eq.${job.id}&attempts=eq.${job.attempts}`,'PATCH',{status:body?'sent':'skipped',sent_at:new Date().toISOString(),last_error:null})
+     await db(`notification_jobs?id=eq.${job.id}&attempts=eq.${job.attempts}`,'PATCH',{status:body?'sent':'skipped',sent_at:new Date().toISOString(),last_error:null,...(providerId?{provider_email_id:providerId,provider_delivery_status:'sent'}:{})})
      if(job.kind==='reminder') await db(`bookings?id=eq.${job.reference_id}`,'PATCH',{reminder_sent_at:new Date().toISOString()})
      sent++
    } catch {
@@ -85,5 +91,31 @@ export async function handler(req:Request) {
      await db(`notification_jobs?id=eq.${job.id}&attempts=eq.${job.attempts}`,'PATCH',{last_error:'Delivery not confirmed; retry scheduled.',next_attempt_at:new Date(Date.now()+Math.min(60,2**job.attempts)*60000).toISOString()})
    }
  }
+ await checkDelivery()
  return new Response(JSON.stringify({sent,failed}),{headers:{'Content-Type':'application/json'}})
+}
+
+// Delivery checks never resend an accepted message. A provider outage cannot trigger duplicate gifts.
+async function checkDelivery(){
+ try{
+  const cutoff=new Date(Date.now()-30*86400000).toISOString(),stale=new Date(Date.now()-300000).toISOString()
+  const jobs=await db(`notification_jobs?provider_email_id=not.is.null&sent_at=gte.${cutoff}&or=(delivery_checked_at.is.null,delivery_checked_at.lt.${stale})&order=delivery_checked_at.asc.nullsfirst&limit=10`)
+  for(const job of jobs){
+   let patch:any={delivery_checked_at:new Date().toISOString()}
+   try{
+    const response=await fetch(`https://api.resend.com/emails/${encodeURIComponent(job.provider_email_id)}`,{headers:{Authorization:`Bearer ${env('RESEND_API_KEY')}`}})
+    if(!response.ok){patch.delivery_check_error=`Delivery status unavailable (${response.status})`}
+    else {const data=await response.json();const status=data.last_event;
+     if(['sent','delivered','delivery_delayed','bounced','complained','failed','opened','clicked','suppressed'].includes(status)){
+      patch.provider_delivery_status=['opened','clicked'].includes(status)?'delivered':status;patch.delivery_check_error=null
+     }else patch.delivery_check_error='Provider has not confirmed delivery yet.';
+    }
+    await db(`notification_jobs?id=eq.${job.id}`,'PATCH',patch)
+    if(response.status===429||response.status===401||response.status===403)break;
+   }catch{await db(`notification_jobs?id=eq.${job.id}`,'PATCH',{...patch,delivery_check_error:'Delivery status check failed; will retry.'})}
+   await new Promise(resolve=>setTimeout(resolve,600))
+  }
+  // Personalisation drafts are temporary and are not required after payment.
+  await db('gift_orders?checkout_draft=not.is.null&or=(status.neq.pending,created_at.lt.'+new Date(Date.now()-86400000).toISOString()+')','PATCH',{checkout_draft:null,recovery_token_hash:null})
+ }catch{/* Delivery checks must not interfere with sending due notifications. */}
 }
