@@ -1,7 +1,7 @@
 import {SUPABASE_URL,SUPABASE_KEY} from './gift-config.mjs';
 import {giftMarkup,wireGift} from './gift-redemption.mjs';
 export function mountGift(root=document,{inline=false,returnParams=null}={}){
-const app=root.querySelector('#gift-app'),params=new URLSearchParams(returnParams || (inline?'':location.search)),preview=params.get('preview')==='1';
+const app=root.querySelector('#gift-app'),params=new URLSearchParams(returnParams || (inline?'':location.search)),preview=params.get('preview')==='1'&&location.hostname!=='book.ednicholls.com';
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money=p=>new Intl.NumberFormat('en-GB',{style:'currency',currency:'GBP',maximumFractionDigits:0}).format(p/100);
 let services=[],packages=[],contents=[],selected,details={sender_name:'',buyer_email:'',recipient_name:'',recipient_email:'',message:'',delivery:'now',delivery_at:''};

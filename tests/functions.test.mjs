@@ -95,3 +95,27 @@ test('delivery tracking permission failure is visible and does not change accept
  return Response.json([])};
  try{await notifications(new Request('https://test',{method:'POST',headers:{'X-Internal-Token':'internal'}}));assert.ok(patches.some(p=>p.delivery_check_error?.includes('403')));assert.ok(!patches.some(p=>p.provider_delivery_status))}finally{globalThis.fetch=old}
 });
+test('buyer confirmation goes to buyer only and contains delivery details, never redemption codes',async()=>{
+ const old=globalThis.fetch;let email;
+ globalThis.fetch=async(url,options={})=>{const p=String(url);
+ if(p.includes('internal_settings'))return Response.json([{value:'internal'}]);
+ if(p.includes('/rpc/claim_notifications'))return Response.json([{id:'receipt-job',kind:'gift_receipt',reference_id:'order',audience:'patient',attempts:1}]);
+ if(p.includes('gift_orders?')&&options.method!=='PATCH')return Response.json([{status:'paid',buyer_email:'buyer@example.test',recipient_email:'recipient@example.test',recipient_name:'Recipient',sender_name:'Buyer',title:'Mixed — 4 Sessions',delivery_at:'2026-12-25T09:00:00Z'}]);
+ if(p.includes('gift_codes?'))throw Error('Buyer receipt must not fetch bearer codes');
+ if(p==='https://api.resend.com/emails'){email=JSON.parse(options.body);return Response.json({id:'receipt-provider'})}
+ return Response.json([])};
+ try{await notifications(new Request('https://test',{method:'POST',headers:{'X-Internal-Token':'internal'}}));assert.deepEqual(email.to,['buyer@example.test']);assert.match(email.html,/recipient@example.test/);assert.match(email.html,/25 December 2026 at 09:00/);assert.match(email.html,/Mixed — 4 Sessions/);assert.ok(!/NOTVALID|PREVIEW|DEMO/.test(email.html))}finally{globalThis.fetch=old}
+});
+test('gift-funded appointment emails say Gift applied without asking for payment',async()=>{
+ const old=globalThis.fetch;let email;
+ globalThis.fetch=async(url,options={})=>{const p=String(url);
+ if(p.includes('internal_settings'))return Response.json([{value:'internal'}]);
+ if(p.includes('/rpc/claim_notifications'))return Response.json([{id:'booking-job',kind:'booking',reference_id:'booking',audience:'patient',attempts:1}]);
+ if(p.includes('/bookings?'))return Response.json([{id:'booking',customer_id:'customer',service_id:'service',status:'confirmed',starts_at:'2027-01-07T18:00:00Z',cancellation_token:'token'}]);
+ if(p.includes('/customers?'))return Response.json([{email:'recipient@example.test'}]);
+ if(p.includes('/services?'))return Response.json([{name:'Private Acupuncture',duration_minutes:60,price_pence:7000}]);
+ if(p.includes('/gift_redemptions?'))return Response.json([{restored_at:null}]);
+ if(p==='https://api.resend.com/emails'){email=JSON.parse(options.body);return Response.json({id:'booking-provider'})}
+ return Response.json([])};
+ try{await notifications(new Request('https://test',{method:'POST',headers:{'X-Internal-Token':'internal'}}));assert.match(email.html,/Gift applied/);assert.ok(!email.html.includes('payable at the clinic'));assert.match(email.html,/cancel=token/)}finally{globalThis.fetch=old}
+});
