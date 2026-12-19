@@ -76,3 +76,14 @@ Migration order after the initial release: admin-tools.sql, subscribers.sql. Red
 The existing booking platform includes `/gifts.html`, one shareable non-expiring code per purchased treatment, and a Gifts tab in `/admin`. Redeeming uses the Gift card? option at the booking payment step. Gift-paid appointments show Gift applied in the practitioner dashboard. Cancellation at least 24 hours before the appointment restores the code; late cancellation does not. Rescheduling carries the gift payment association.
 
 Migration: `database/gifts.sql` / `treatment_gifts_and_practitioner_dashboard` (apply once; it renames the previous checkout implementation). Checkout and all three email-worker bundles are updated. The Stripe webhook uses the existing signed event path. No changes to the replacement site are part of this release. See GIFT-CARDS.md for verification evidence and limitations. Automated encrypted transfers remain paused; include gift_orders, gift_codes and gift_redemptions in any future export/restore update before re-enabling them.
+
+
+## Website analytics console
+
+The Website tab in `/admin` uses `/api/website-analytics`. The server checks the signed-in Supabase user through `is_admin()` before accessing Cloudflare. Anonymous and non-admin users cannot retrieve reports.
+
+Vercel Production and Preview hold `CLOUDFLARE_ANALYTICS_TOKEN` as a Secret and `CLOUDFLARE_ANALYTICS_SITE_TAG` as configuration. The token is Account Analytics: Read only, scoped to the existing account, unrestricted by IP, and expires on 19 March 2027. Renew before that date and replace the secret in both environments, then redeploy. Never expose it in browser code or logs.
+
+The source is the manual beacon installed on www.ednicholls.com (site tag 47304385a34e4ed49479ca0240a2c218). Reports filter to the live www/apex hostnames, excluding preview traffic. Visits are not unique people; automated browser traffic can be included. Core Web Vitals are P75; timing values from Cloudflare are microseconds and are converted for display.
+
+`node scripts/check-analytics.mjs` checks all reporting periods when the two environment variables are supplied securely. It is intentionally separate from normal builds: expired analytics access or a provider outage must not block unrelated booking releases. The UI reports unavailable data as an error, not fabricated zero visits.
