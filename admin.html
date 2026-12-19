@@ -82,12 +82,13 @@
             <div class="display text-lg">Ed Nicholls Acupuncture</div>
             <div class="text-xs text-[var(--text-muted)]">Admin · <a href="#" id="signout" class="underline hover:text-[var(--text)]">Sign out</a></div>
           </div>
-          <nav class="flex items-center gap-1 text-sm font-medium">
+          <nav class="flex flex-wrap items-center gap-1 text-sm font-medium" aria-label="Dashboard">
             <button data-tab="today" class="tab active">Today</button>
             <button data-tab="upcoming" class="tab">Upcoming</button>
             <button data-tab="customers" class="tab">Customers</button>
             <button data-tab="subscribers" class="tab">Email list</button><button data-tab="gifts" class="tab">Gifts</button>
             <button data-tab="availability" class="tab">Availability</button>
+            <button data-tab="website" class="tab">Website</button>
             <button id="new-booking-btn" class="btn-primary ml-2 px-3 py-2 rounded-lg text-sm">+ New booking</button>
           </nav>
         </div>
@@ -103,6 +104,7 @@
   </div>
 
   <script type="module">
+    import { mountWebsiteAnalytics } from './website-analytics.mjs'
     import {CLINIC_TZ, dateKey, wallTime, calendarToday, calendarKey, clinicSlots} from "./clinic-time.mjs"
     import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.7'
 
@@ -358,6 +360,11 @@
         case 'availability': return renderAvailability()
         case 'subscribers': return renderSubscribers()
         case 'gifts': return renderGifts()
+        case 'website': return mountWebsiteAnalytics(viewEl, async () => {
+          const {data,error} = await sb.auth.getSession()
+          if (error || !data.session) throw new Error('Please sign in again.')
+          return data.session.access_token
+        })
       }
     }
 
