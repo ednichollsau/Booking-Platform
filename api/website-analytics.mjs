@@ -6,6 +6,7 @@ export function analyticsQuery(days, siteTag) {
   const end = new Date(), start = new Date(end.getTime() - days * 86400000)
   const filter = `datetime_geq:${JSON.stringify(start.toISOString())},datetime_lt:${JSON.stringify(end.toISOString())},siteTag:${JSON.stringify(siteTag)},requestHost_in:["www.ednicholls.com","ednicholls.com"]`
   const query = `{viewer{accounts(filter:{accountTag:"${ACCOUNT}"}){
+    vitals:rumWebVitalsEventsAdaptiveGroups(limit:1,filter:{${filter}}){count quantiles{largestContentfulPaintP75 interactionToNextPaintP75 cumulativeLayoutShiftP75}}
     totals:rumPageloadEventsAdaptiveGroups(limit:1,filter:{${filter}}){count sum{visits}}
     daily:rumPageloadEventsAdaptiveGroups(limit:32,filter:{${filter}},orderBy:[date_ASC]){count sum{visits} dimensions{date}}
     pages:rumPageloadEventsAdaptiveGroups(limit:10,filter:{${filter}},orderBy:[count_DESC]){count dimensions{requestPath}}
