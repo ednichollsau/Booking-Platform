@@ -119,3 +119,28 @@ test('gift-funded appointment emails say Gift applied without asking for payment
  return Response.json([])};
  try{await notifications(new Request('https://test',{method:'POST',headers:{'X-Internal-Token':'internal'}}));assert.match(email.html,/Gift applied/);assert.ok(!email.html.includes('payable at the clinic'));assert.match(email.html,/cancel=token/)}finally{globalThis.fetch=old}
 });
+
+test('gift purchase alert goes only to practitioner without gift codes or private message',async()=>{
+ const old=globalThis.fetch;let email
+ globalThis.fetch=async(url,options={})=>{const p=String(url)
+ if(p.includes('internal_settings'))return Response.json([{value:'internal'}])
+ if(p.includes('/rpc/claim_notifications'))return Response.json([{id:'purchase-job',kind:'gift_purchase',reference_id:'order',audience:'admin',attempts:1}])
+ if(p.includes('/gift_orders?')&&options.method!=='PATCH')return Response.json([{id:'order',status:'paid',title:'Private treatment',sender_name:'Buyer <script>',buyer_email:'buyer@example.test',recipient_name:'Recipient',message:'PRIVATE MESSAGE',delivery_at:'2027-01-01T09:00:00Z'}])
+ if(p.includes('/pending_checkouts?'))return Response.json([{status:'completed',expected_amount:7000}])
+ if(p.includes('/gift_codes?'))throw Error('Admin alert must not read bearer codes')
+ if(p==='https://api.resend.com/emails'){email=JSON.parse(options.body);assert.equal(options.headers['Idempotency-Key'],'notification-purchase-job');return Response.json({id:'sent'})}
+ return Response.json([])}
+ try{await notifications(new Request('https://test',{method:'POST',headers:{'X-Internal-Token':'internal'}}));assert.deepEqual(email.to,['acu@ednicholls.com']);assert.match(email.subject,/Gift card purchased/);assert.match(email.html,/£70.00/);assert.match(email.html,/Buyer &lt;script&gt;/);assert.ok(!email.html.includes('PRIVATE MESSAGE'))}finally{globalThis.fetch=old}
+})
+test('package purchase alert addresses practitioner rather than customer',async()=>{
+ const old=globalThis.fetch;let email
+ globalThis.fetch=async(url,options={})=>{const p=String(url)
+ if(p.includes('internal_settings'))return Response.json([{value:'internal'}])
+ if(p.includes('/rpc/claim_notifications'))return Response.json([{id:'package-job',kind:'package',reference_id:'package',audience:'admin',attempts:1}])
+ if(p.includes('/customer_packages?'))return Response.json([{status:'active',customer_id:'customer',package_id:'package',amount_paid_pence:24000,expires_at:'2027-12-20'}])
+ if(p.includes('/customers?'))return Response.json([{first_name:'Test',email:'patient@example.test'}])
+ if(p.includes('/packages?'))return Response.json([{name:'Private package'}])
+ if(p==='https://api.resend.com/emails'){email=JSON.parse(options.body);return Response.json({id:'sent'})}
+ return Response.json([])}
+ try{await notifications(new Request('https://test',{method:'POST',headers:{'X-Internal-Token':'internal'}}));assert.deepEqual(email.to,['acu@ednicholls.com']);assert.match(email.subject,/Package purchased/);assert.match(email.html,/£240.00/);assert.ok(!email.html.includes('Hi Test'))}finally{globalThis.fetch=old}
+})

@@ -11,6 +11,13 @@ async function message(job:any) {
  if(job.kind==='delivery_test') {
    heading='Booking system delivery test';subject=heading
    content='<p>This is the delivery test approved by Ed. It was sent through the booking system notification queue.</p><p>No appointment has been created and this email contains no patient information.</p>'
+ } else if(job.kind==='gift_purchase') {
+   const gift=await first(`gift_orders?id=eq.${job.reference_id}`)
+   if(!gift) return null
+   const purchase=await first(`pending_checkouts?id=eq.${gift.id}&select=expected_amount,status`)
+   if(!purchase || purchase.status!=='completed') return null
+   heading='Gift card purchased';subject=`Gift card purchased — ${gift.title}`
+   content=`<p><strong>${esc(gift.title)}</strong> · ${money(purchase.expected_amount)}</p><p>Buyer: ${esc(gift.sender_name)} (${esc(gift.buyer_email)})</p><p>For ${esc(gift.recipient_name)}. Gift delivery: ${date(gift.delivery_at)} at ${time(gift.delivery_at)} (UK time).</p><p><a href="https://book.ednicholls.com/admin">Open the practitioner dashboard</a></p>`
  } else if(job.kind==='gift' || job.kind==='gift_receipt' || job.kind.startsWith('gift_resend_')) {
    const gift=await first(`gift_orders?id=eq.${job.reference_id}`)
    if(!gift || gift.status!=='paid') return null
@@ -31,6 +38,10 @@ async function message(job:any) {
    const pkg=cp.package_id?await first(`packages?id=eq.${cp.package_id}`):null
    heading='Your package is ready';subject=heading
    content=`<p>Hi ${esc(customer?.first_name || 'there')},</p><p>${esc(cp.custom_name || pkg?.name || 'Your package')} · paid ${money(cp.amount_paid_pence)}.</p><p>Make your bookings before ${date(cp.expires_at)}. Appointments can take place after the package expires.</p><p><a href="https://book.ednicholls.com/?view=my-bookings">View your package and book</a></p>`
+   if(job.audience==='admin'){
+    heading='Package purchased';subject=`Package purchased — ${cp.custom_name || pkg?.name || 'Package'}`
+    content=`<p>${esc(cp.custom_name || pkg?.name || 'Package')} · ${money(cp.amount_paid_pence)}</p><p>Customer: ${esc([customer?.first_name,customer?.last_name].filter(Boolean).join(' '))}</p><p><a href="https://book.ednicholls.com/admin">Open the practitioner dashboard</a></p>`
+   }
  } else {
    const change=job.kind==='reschedule'?await first(`booking_time_changes?id=eq.${job.reference_id}`):null
    const b=await first(`bookings?id=eq.${change?.booking_id || job.reference_id}`)
