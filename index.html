@@ -318,7 +318,7 @@ By confirming below, I affirm my voluntary consent and understanding of the enti
     async function loadCustomer() {
       if (!state.authUser) return
       try {
-        const rows = await authedFetch(`customers?select=*&auth_user_id=eq.${state.authUser.id}`)
+        const rows = await authedFetch(`customers?select=id,auth_user_id,email,first_name,last_name,phone,created_at,date_of_birth,gender,address,emergency_contact_name,emergency_contact_phone,emergency_contact_relationship,general_consent_at,general_consent_version&auth_user_id=eq.${state.authUser.id}`)
         state.customer = (rows && rows[0]) || null
       } catch { state.customer = null }
       state.customerBalances = []
@@ -1548,7 +1548,7 @@ By confirming below, I affirm my voluntary consent and understanding of the enti
 
       let bookings = []
       try {
-        bookings = await authedFetch(`bookings?select=*&customer_id=eq.${state.customer.id}&order=starts_at.desc`) || []
+        bookings = await authedFetch(`bookings?select=id,customer_id,service_id,customer_package_id,starts_at,ends_at,status,intake_response,cancellation_token,created_at,electro_acupuncture_consent,session_consent_ack_at,reminder_sent_at&customer_id=eq.${state.customer.id}&order=starts_at.desc`) || []
       } catch {}
 
 

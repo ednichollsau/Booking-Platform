@@ -81,7 +81,7 @@
     </div>
 
     <div id="main" class="hidden">
-<header class="console-header"><div class="console-brand display">ED NICHOLLS <span>ACUPUNCTURE</span></div><div class="console-tools"><div id="admin-notifications"></div><a href="#" id="signout">Sign out</a></div></header><aside class="console-sidebar"><nav aria-label="Dashboard"><button data-tab="today" class="tab active"><svg aria-hidden="true" class="nav-icon"><use href="#calendar"/></svg><span>Today</span></button><button data-tab="upcoming" class="tab "><svg aria-hidden="true" class="nav-icon"><use href="#calendar"/></svg><span>Upcoming</span></button><button data-tab="customers" class="tab "><svg aria-hidden="true" class="nav-icon"><use href="#people"/></svg><span>Customers</span></button><button data-tab="gifts" class="tab "><svg aria-hidden="true" class="nav-icon"><use href="#gift"/></svg><span>Gifts</span></button><div class="nav-divider"></div><button data-tab="availability" class="tab "><svg aria-hidden="true" class="nav-icon"><use href="#calendar"/></svg><span>Availability</span></button><button data-tab="subscribers" class="tab "><svg aria-hidden="true" class="nav-icon"><use href="#mail"/></svg><span>Email list</span></button><button data-tab="website" class="tab "><svg aria-hidden="true" class="nav-icon"><use href="#web"/></svg><span>Website</span></button></nav><span class="sidebar-caption">Practitioner dashboard</span></aside><div class="console-action"><button id="new-booking-btn" class="btn-primary">New booking <span aria-hidden="true">＋</span></button></div><nav class="console-bottom" aria-label="Mobile dashboard"><button data-tab="today" class="tab active"><svg aria-hidden="true" class="nav-icon"><use href="#calendar"/></svg><span>Today</span></button><button data-tab="upcoming" class="tab "><svg aria-hidden="true" class="nav-icon"><use href="#calendar"/></svg><span>Upcoming</span></button><button data-tab="customers" class="tab "><svg aria-hidden="true" class="nav-icon"><use href="#people"/></svg><span>Customers</span></button><button id="console-menu-toggle" aria-controls="console-menu" aria-expanded="false"><svg aria-hidden="true" class="nav-icon"><use href="#more"/></svg><span>Menu</span></button></nav><nav id="console-menu" hidden aria-label="More dashboard sections"><div class="menu-heading">Dashboard<button id="console-menu-close" aria-label="Close menu">×</button></div><button data-tab="gifts" class="tab "><svg aria-hidden="true" class="nav-icon"><use href="#gift"/></svg><span>Gifts</span></button><button data-tab="availability" class="tab "><svg aria-hidden="true" class="nav-icon"><use href="#calendar"/></svg><span>Availability</span></button><button data-tab="subscribers" class="tab "><svg aria-hidden="true" class="nav-icon"><use href="#mail"/></svg><span>Email list</span></button><button data-tab="website" class="tab "><svg aria-hidden="true" class="nav-icon"><use href="#web"/></svg><span>Website</span></button></nav>
+<header class="console-header"><div class="console-brand display">ED NICHOLLS <span>ACUPUNCTURE</span></div><div class="console-tools"><button id="admin-security-button" type="button" class="text-xs underline">Security</button><div id="admin-notifications"></div><a href="#" id="signout">Sign out</a></div></header><aside class="console-sidebar"><nav aria-label="Dashboard"><button data-tab="today" class="tab active"><svg aria-hidden="true" class="nav-icon"><use href="#calendar"/></svg><span>Today</span></button><button data-tab="upcoming" class="tab "><svg aria-hidden="true" class="nav-icon"><use href="#calendar"/></svg><span>Upcoming</span></button><button data-tab="customers" class="tab "><svg aria-hidden="true" class="nav-icon"><use href="#people"/></svg><span>Customers</span></button><button data-tab="gifts" class="tab "><svg aria-hidden="true" class="nav-icon"><use href="#gift"/></svg><span>Gifts</span></button><div class="nav-divider"></div><button data-tab="availability" class="tab "><svg aria-hidden="true" class="nav-icon"><use href="#calendar"/></svg><span>Availability</span></button><button data-tab="subscribers" class="tab "><svg aria-hidden="true" class="nav-icon"><use href="#mail"/></svg><span>Email list</span></button><button data-tab="website" class="tab "><svg aria-hidden="true" class="nav-icon"><use href="#web"/></svg><span>Website</span></button></nav><span class="sidebar-caption">Practitioner dashboard</span></aside><div class="console-action"><button id="new-booking-btn" class="btn-primary">New booking <span aria-hidden="true">＋</span></button></div><nav class="console-bottom" aria-label="Mobile dashboard"><button data-tab="today" class="tab active"><svg aria-hidden="true" class="nav-icon"><use href="#calendar"/></svg><span>Today</span></button><button data-tab="upcoming" class="tab "><svg aria-hidden="true" class="nav-icon"><use href="#calendar"/></svg><span>Upcoming</span></button><button data-tab="customers" class="tab "><svg aria-hidden="true" class="nav-icon"><use href="#people"/></svg><span>Customers</span></button><button id="console-menu-toggle" aria-controls="console-menu" aria-expanded="false"><svg aria-hidden="true" class="nav-icon"><use href="#more"/></svg><span>Menu</span></button></nav><nav id="console-menu" hidden aria-label="More dashboard sections"><div class="menu-heading">Dashboard<button id="console-menu-close" aria-label="Close menu">×</button></div><button data-tab="gifts" class="tab "><svg aria-hidden="true" class="nav-icon"><use href="#gift"/></svg><span>Gifts</span></button><button data-tab="availability" class="tab "><svg aria-hidden="true" class="nav-icon"><use href="#calendar"/></svg><span>Availability</span></button><button data-tab="subscribers" class="tab "><svg aria-hidden="true" class="nav-icon"><use href="#mail"/></svg><span>Email list</span></button><button data-tab="website" class="tab "><svg aria-hidden="true" class="nav-icon"><use href="#web"/></svg><span>Website</span></button></nav>
       <main class="max-w-6xl mx-auto px-6 py-8">
         <div id="view"></div>
       </main>
@@ -239,23 +239,40 @@
       })
     }
 
-    sb.auth.onAuthStateChange(async (event, session) => {
-      if (session?.user) {
-        state.accessToken = session.access_token
-        if (session.user.email === ADMIN_EMAIL) {
-          authScreen.classList.add('hidden')
-          mainEl.classList.remove('hidden')
-          await initMain()
-        } else {
-          showAccessDenied(session.user.email)
-        }
-      } else if (event === 'SIGNED_OUT') {
-        stopNotifications?.(); stopNotifications = null
-        state.accessToken = null
-        mainEl.classList.add('hidden')
-        authScreen.classList.remove('hidden')
-        showAuthEmailForm()
-      }
+    let securityBusy = false
+    const security = createAdminSecurity(sb, authContent, () => enterDashboard())
+    function hideDashboard() {
+      stopNotifications?.(); stopNotifications = null
+      mainEl.classList.add('hidden'); authScreen.classList.remove('hidden')
+      closeModal()
+    }
+    async function enterDashboard() {
+      const {data:{session}} = await sb.auth.getSession()
+      if (!session) return
+      state.accessToken = session.access_token
+      authScreen.classList.add('hidden'); mainEl.classList.remove('hidden')
+      await initMain()
+    }
+    async function gateSession(session) {
+      if (securityBusy || security.busy) return
+      if (!session) { hideDashboard(); state.accessToken=null; showAuthEmailForm(); return }
+      securityBusy=true
+      try {
+        state.accessToken=session.access_token
+        if (session.user.email !== ADMIN_EMAIL) { hideDashboard(); showAccessDenied(session.user.email); return }
+        const allowed=await security.check()
+        if (allowed) await enterDashboard()
+        else hideDashboard()
+      } catch (err) { security.showError(err) }
+      finally { securityBusy=false }
+    }
+    // Auth callbacks must return before another Auth call acquires the session lock.
+    sb.auth.onAuthStateChange((event,session) => {
+      if(event==='SIGNED_OUT') { security.cancel(); hideDashboard(); state.accessToken=null; showAuthEmailForm() }
+      else if(session) setTimeout(()=>gateSession(session),0)
+    })
+    document.getElementById('admin-security-button').addEventListener('click',async()=>{
+      hideDashboard(); await security.open()
     })
 
     document.getElementById('signout').addEventListener('click', async (e) => {
@@ -309,8 +326,8 @@
 
     async function loadAll() {
       const [bookings, customers, services, packages, contents, custPkgs, balances, rules, overrides] = await Promise.all([
-        authedFetch('bookings?select=*&order=starts_at').catch(() => []),
-        authedFetch('customers?select=*&order=created_at.desc').catch(() => []),
+        authedFetch('rpc/admin_bookings', {method:'POST',body:'{}'}),
+        authedFetch('rpc/admin_customers', {method:'POST',body:'{}'}),
         authedFetch('services?select=*').catch(() => []),
         authedFetch('packages?select=*').catch(() => []),
         authedFetch('package_contents?select=*').catch(() => []),
@@ -847,7 +864,7 @@
             first_name: firstName,
             last_name: fd.get('last_name') || null,
             phone: phone || null,
-          }).select().single()
+          }).select('id,email,first_name,last_name,phone').single()
           if (error) { errEl.textContent = error.message; errEl.classList.remove('hidden'); return }
           customer = created
         } else {
@@ -1156,19 +1173,6 @@
 
     // Initial render
     showAuthEmailForm()
-    // Check for existing session
-    sb.auth.getSession().then(({ data: { session } }) => {
-      if (session?.user) {
-        state.accessToken = session.access_token
-        if (session.user.email === ADMIN_EMAIL) {
-          authScreen.classList.add('hidden')
-          mainEl.classList.remove('hidden')
-          initMain()
-        } else {
-          showAccessDenied(session.user.email)
-        }
-      }
-    }).catch(() => {})
   </script>
 </body>
 </html>
